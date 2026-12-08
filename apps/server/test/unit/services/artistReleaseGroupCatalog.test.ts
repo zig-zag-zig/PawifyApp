@@ -121,6 +121,92 @@ const seed = {
     ],
 };
 
+// Self-contained fixture: an Official edition plus a newer one whose status is
+// absent, exactly how MusicBrainz omits Official and how the mirror stores it.
+const GROUP_THREE_ID = '38a772f7-0000-4000-8000-000000000003';
+const OFFICIAL_BASE_ID = '3a507c9e-0000-4000-8000-000000000002';
+const UNSTATED_DELUXE_ID = 'e68837be-0000-4000-8000-000000000001';
+
+const unstatusedSeed = {
+    ...seed,
+    releaseGroups: [
+        ...seed.releaseGroups,
+        {
+            mbid: GROUP_THREE_ID,
+            title: 'Pulitzer',
+            primary_type: 'Album',
+            disambiguation: '',
+            first_release_date: '2026-08-28',
+        },
+    ],
+    releases: [
+        ...seed.releases,
+        {
+            mbid: OFFICIAL_BASE_ID,
+            title: 'Pulitzer',
+            date: '2026-08-28',
+            disambiguation: '',
+            release_group_mbid: GROUP_THREE_ID,
+            status: 'Official',
+            country: 'US',
+        },
+        {
+            mbid: UNSTATED_DELUXE_ID,
+            title: 'Pulitzer (Deluxe Version)',
+            date: '2026-12-01',
+            disambiguation: '',
+            release_group_mbid: GROUP_THREE_ID,
+            // NULL status: the production shape detection used to drop.
+            status: null,
+            country: 'XW',
+        },
+    ],
+    media: [
+        ...seed.media,
+        {
+            release_mbid: OFFICIAL_BASE_ID,
+            position: 1,
+            format: 'CD',
+            track_count: 15,
+            title: '',
+        },
+        {
+            release_mbid: UNSTATED_DELUXE_ID,
+            position: 1,
+            format: 'Digital Media',
+            track_count: 29,
+            title: '',
+        },
+    ],
+    releaseGroupArtists: [
+        {
+            release_group_mbid: GROUP_THREE_ID,
+            artist_mbid: ARTIST_ID,
+            artist_name: 'Lloyd Banks',
+            join_phrase: '',
+            position: 0,
+        },
+        ...seed.releaseGroupArtists,
+    ],
+    releaseArtists: [
+        ...seed.releaseArtists,
+        {
+            release_mbid: OFFICIAL_BASE_ID,
+            artist_mbid: ARTIST_ID,
+            artist_name: 'Lloyd Banks',
+            join_phrase: '',
+            position: 0,
+        },
+        {
+            release_mbid: UNSTATED_DELUXE_ID,
+            artist_mbid: ARTIST_ID,
+            artist_name: 'Lloyd Banks',
+            join_phrase: '',
+            position: 0,
+        },
+    ],
+};
+
 describe('getArtistReleaseGroupCatalog', () => {
     beforeEach(() => {
         closeMusicDb();
@@ -191,6 +277,43 @@ describe('getArtistReleaseGroupCatalog', () => {
 
         assert.ok(bootleg);
         assert.deepEqual(bootleg.officialEditions, []);
+    });
+
+    it('keeps an edition with no status in the baseline: MusicBrainz omits Official', async () => {
+        closeMusicDb();
+        process.env.MUSIC_DB_PATH = createMusicDbFixture(unstatusedSeed);
+        try {
+            const catalog = await getArtistReleaseGroupCatalog(ARTIST_ID);
+            const group = catalog.groups.find((entry) => entry.id === GROUP_THREE_ID);
+
+            assert.ok(group);
+            assert.deepEqual(
+                group.officialEditions.map((edition) => ({
+                    releaseId: edition.releaseId,
+                    status: edition.status,
+                    trackCount: edition.trackCount,
+                    editionKeywords: edition.editionKeywords,
+                })),
+                [
+                    {
+                        releaseId: OFFICIAL_BASE_ID,
+                        status: 'Official',
+                        trackCount: 15,
+                        editionKeywords: [],
+                    },
+                    {
+                        releaseId: UNSTATED_DELUXE_ID,
+                        status: null,
+                        trackCount: 29,
+                        editionKeywords: ['deluxe'],
+                    },
+                ],
+            );
+        } finally {
+            closeMusicDb();
+            cleanupMusicDbFixtures();
+            process.env.MUSIC_DB_PATH = createMusicDbFixture(seed);
+        }
     });
 
     it('orders groups newest first, like the artist screen', async () => {
