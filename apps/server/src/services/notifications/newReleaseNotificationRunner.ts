@@ -107,7 +107,11 @@ export const notifyNewReleases = async (): Promise<void> => {
             0,
         );
 
-        logger.debug('new release notification run completed', {
+        // Info level on purpose: a run that finds nothing is a *successful* run
+        // with zero events, and at debug level that is indistinguishable from a
+        // run that silently stopped producing events. This is the only signal
+        // that detection is still seeing anything.
+        logger.info('new release notification run completed', {
             userCount: users.length,
             usersWithNewReleases,
             visibleNotificationsSent,

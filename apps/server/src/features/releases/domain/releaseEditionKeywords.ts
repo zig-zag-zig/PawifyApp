@@ -21,9 +21,14 @@ export const EDITION_KEYWORDS = [
 
 const EDITION_KEYWORD_SET = new Set<string>(EDITION_KEYWORDS);
 
-/** MusicBrainz statuses are compared case-insensitively; only Official notifies. */
-export const isOfficialReleaseStatus = (status: string | null | undefined): boolean =>
-    status?.trim().toLowerCase() === 'official';
+/**
+ * Single source of truth: `@pawify/shared`.
+ *
+ * This module used to carry its own copy, which drifted from the shared one and
+ * treated an absent MusicBrainz status as non-Official. Re-exported here so the
+ * existing import sites keep their path while the rule lives in one place.
+ */
+export { isOfficialReleaseStatus } from '@pawify/shared';
 
 const tokenize = (value: string | null | undefined): string[] =>
     (value ?? '')

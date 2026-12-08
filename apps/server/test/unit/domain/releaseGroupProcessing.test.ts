@@ -157,6 +157,54 @@ describe('analyzeReleaseGroupChanges', () => {
         assert.equal(changes.groupsChanged, false);
     });
 
+    it('treats an edition with no status as Official: MusicBrainz omits it', () => {
+        // The mirror stores MusicBrainz's omitted status as NULL. Detection must
+        // not drop those editions, or a real deluxe never becomes an event.
+        const album = groupWithEditions('a', [
+            edition('release-1'),
+            edition('release-2', {
+                date: '2026-05-20',
+                trackCount: 29,
+                status: null,
+                editionKeywords: ['deluxe'],
+            }),
+        ]);
+
+        const changes = analyzeReleaseGroupChanges(
+            known([['a', baselined('2026-05-01', 12)]]),
+            [album],
+            twelveMonths,
+            NOW,
+        );
+
+        assert.equal(changes.newEvents.length, 1);
+        assert.equal(changes.newEvents[0]?.reason, 'more-tracks');
+        assert.equal(changes.newEvents[0]?.trackCount, 29);
+        assert.equal(changes.newEvents[0]?.edition?.releaseId, 'release-2');
+        assert.equal(changes.groupState.get('a')?.maxOfficialTrackCount, 29);
+    });
+
+    it('still excludes an explicitly non-Official edition with no status', () => {
+        const album = groupWithEditions('a', [
+            edition('release-1'),
+            edition('release-2', {
+                date: '2026-05-20',
+                trackCount: 29,
+                status: 'Bootleg',
+            }),
+        ]);
+
+        const changes = analyzeReleaseGroupChanges(
+            known([['a', baselined('2026-05-01', 12)]]),
+            [album],
+            twelveMonths,
+            NOW,
+        );
+
+        assert.deepEqual(changes.newEvents, []);
+        assert.equal(changes.groupState.get('a')?.maxOfficialTrackCount, 12);
+    });
+
     it('notifies when an Official edition has more tracks', () => {
         const album = groupWithEditions('a', [
             edition('release-1'),

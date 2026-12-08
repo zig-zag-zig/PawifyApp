@@ -1,8 +1,24 @@
 export const nameWithDisambiguation = (disambiguation: string | null, name: string) => disambiguation ? name + ' (' + disambiguation + ')' : name;
 
-/** MusicBrainz statuses are compared case-insensitively; Official is never a chip. */
-export const isOfficialReleaseStatus = (status: string | null | undefined): boolean =>
-  status?.trim().toLowerCase() === 'official';
+
+
+/**
+ * MusicBrainz release statuses are compared case-insensitively.
+ *
+ * An absent status counts as Official. MusicBrainz treats `Official` as the
+ * default and omits it, and the local mirror stores that omission as
+ * NULL/empty — so a strict `=== 'official'` test silently discards those
+ * releases. New-release detection uses this to decide whether an edition can
+ * baseline or notify at all, and dropping an unstatused release means a real
+ * deluxe/remaster edition never produces an event.
+ *
+ * Only an explicitly non-Official status (Bootleg, Promotion, Pseudo-Release,
+ * Cancelled, Withdrawn) is excluded.
+ */
+export const isOfficialReleaseStatus = (status: string | null | undefined): boolean => {
+  const trimmed = status?.trim().toLowerCase();
+  return trimmed === undefined || trimmed === '' || trimmed === 'official';
+};
 
 export type ReleaseEventMetadata = {
   notificationReason?: 'new-group' | 'more-tracks' | 'new-edition' | null;
