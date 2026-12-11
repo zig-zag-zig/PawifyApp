@@ -64,6 +64,7 @@ import {
     readReleaseGroupReleases,
     readReleaseGroupRow,
     readReleaseIdsForGroup,
+    readReleaseIdsForGroups,
     readReleaseToGroupIds,
     readReleaseRow,
     RELEASE_GROUP_FORMAT_SEPARATOR,
@@ -468,7 +469,10 @@ export const getReleaseGroupReleasesFromMirror = (
 
     return buildReleaseGroupReleaseListItems(
         rows,
-        readReleaseArtistsForReleases(db, rows.map((row) => row.mbid)),
+        readReleaseArtistsForReleases(
+            db,
+            rows.map((row) => row.mbid),
+        ),
     );
 };
 
@@ -527,6 +531,20 @@ export const getProviderUrlsForReleasesFromMirror = (
 export const getReleaseIdsForGroupFromMirror = (releaseGroupId: string): string[] => {
     const db = getMusicDb();
     return readReleaseIdsForGroup(db, releaseGroupId);
+};
+
+/**
+ * Release ids for several groups at once, for page-level cover planning.
+ *
+ * A group's own mirror row can say "no cover art" while one of its pressings has
+ * artwork, so planning a page of tiles needs each group's pressings to recover it.
+ * Groups with no rows are absent from the map rather than mapped to an empty list.
+ */
+export const getReleaseIdsForGroupsFromMirror = (
+    releaseGroupIds: readonly string[],
+): Map<string, string[]> => {
+    const db = getMusicDb();
+    return readReleaseIdsForGroups(db, releaseGroupIds);
 };
 
 /**

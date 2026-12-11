@@ -16,6 +16,36 @@ const logger = createLogger('services.backgroundTasks.coverArt');
 
 const COVER_ART_REQUEST_CONCURRENCY = backgroundTaskWorkerConfig.coverArtRequestConcurrency;
 
+/** Pressings to probe before a grid tile accepts "no artwork". */
+const RELEASE_COVER_FALLBACK_LIMIT = 3;
+
+/**
+ * Last resort for a release group whose own cover endpoint has nothing.
+ *
+ * The group screen shows a cover whenever any pressing in the group has one, so the
+ * list must be able to answer the same way. The group row cannot store this: a
+ * Cover Art Archive URL is reconstructed from the row's `image_token`, and a
+ * release-level URL under the group's own id would 404. Looking it up here keeps the
+ * release id attached to the URL.
+ */
+const findReleaseCoverInGroup = async (
+    releaseIds: string[],
+    ttl: number | undefined,
+    signal?: AbortSignal,
+): Promise<string | null> => {
+    // A grid tile is not worth walking a 40-pressing group. The first few releases
+    // carry the artwork in practice, and anything past this bound is left to the
+    // release-group screen, which resolves every pressing anyway.
+    for (const releaseId of releaseIds.slice(0, RELEASE_COVER_FALLBACK_LIMIT)) {
+        const cover = await getReleaseCover(releaseId, null, ttl, signal);
+        if (typeof cover.state.url === 'string' && cover.state.url.length > 0) {
+            return cover.state.url;
+        }
+    }
+
+    return null;
+};
+
 export const fetchAndUpsertReleaseGroupReleaseCovers = async (
     releaseGroupId: string | null,
     releaseIds: string[],
@@ -208,6 +238,7 @@ export const fetchAndUpsertArtistReleaseGroupCovers = async (
 
     await mapWithConcurrency(pageEntries, COVER_ART_REQUEST_CONCURRENCY, async (entry) => {
         try {
+            const releaseIds = releaseIdsByGroup.get(entry.releaseGroupId) ?? [];
             const cover = await getReleaseGroupCover(
                 artistId,
                 entry.releaseGroupId,
@@ -217,14 +248,15 @@ export const fetchAndUpsertArtistReleaseGroupCovers = async (
                 undefined,
                 aggregateProviderUrls(
                     new Map(
-                        (releaseIdsByGroup.get(entry.releaseGroupId) ?? []).flatMap((releaseId) => {
+                        releaseIds.flatMap((releaseId) => {
                             const urls = providerUrlsByRelease.get(releaseId);
                             return urls ? [[releaseId, urls] as const] : [];
                         }),
                     ),
                 ),
             );
-            resultMap[entry.releaseGroupId] = cover.state.url;
+            resultMap[entry.releaseGroupId] =
+                cover.state.url ?? (await findReleaseCoverInGroup(releaseIds, ttl, signal));
         } catch (error) {
             logger.debug('release-group cover entry failed; preserving partial task result', {
                 releaseGroupId: entry.releaseGroupId,

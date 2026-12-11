@@ -566,6 +566,43 @@ export const readReleaseIdsForGroup = (db: MusicDb, releaseGroupId: string): str
             .all(releaseGroupId) as { mbid: string }[]
     ).map((row) => row.mbid);
 
+/**
+ * Release ids for several groups in one statement, keyed by group id.
+ *
+ * Cover planning needs every pressing of every group on a page, and asking per
+ * group would run one query per grid tile.
+ */
+export const readReleaseIdsForGroups = (
+    db: MusicDb,
+    releaseGroupIds: readonly string[],
+): Map<string, string[]> => {
+    const result = new Map<string, string[]>();
+    if (releaseGroupIds.length === 0) {
+        return result;
+    }
+
+    const placeholders = releaseGroupIds.map(() => '?').join(', ');
+    const rows = db
+        .prepare(
+            `SELECT release_group_mbid AS groupId, mbid
+             FROM releases
+             WHERE release_group_mbid IN (${placeholders})
+             ORDER BY release_group_mbid, mbid`,
+        )
+        .all(...releaseGroupIds) as { groupId: string; mbid: string }[];
+
+    for (const row of rows) {
+        const ids = result.get(row.groupId);
+        if (ids) {
+            ids.push(row.mbid);
+        } else {
+            result.set(row.groupId, [row.mbid]);
+        }
+    }
+
+    return result;
+};
+
 export const readReleaseGroupExists = (db: MusicDb, releaseGroupId: string): boolean =>
     db.prepare('SELECT 1 FROM release_groups WHERE mbid = ?').get(releaseGroupId) !== undefined;
 

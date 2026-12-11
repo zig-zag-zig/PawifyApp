@@ -334,6 +334,93 @@ describe('deezerClient', () => {
             assert.equal(await getDeezerArtistImage(['https://www.deezer.com/artist/860']), null);
         });
 
+        it('keeps walking sizes when an earlier size redirects to the placeholder', async () => {
+            // Regression: Deezer's CDN answers per render size, not per artist. A real
+            // portrait can redirect to the silhouette at one size while a later size
+            // serves the photo, so a single placeholder used to cache "no artwork"
+            // for artists that do have one and bring the default avatar back.
+            installFetch((url) => {
+                if (url.includes('cdn.example')) {
+                    if (url.includes('xl-1000')) {
+                        return new Response(null, {
+                            status: 302,
+                            headers: {
+                                location:
+                                    '/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg',
+                            },
+                        });
+                    }
+                    if (url.includes('big-500')) {
+                        return new Response(null, {
+                            status: 302,
+                            headers: {
+                                location:
+                                    '/images/artist/d41d8cd98f00b204e9800998ecf8427e/500x500-000000-80-0-0.jpg',
+                            },
+                        });
+                    }
+                    return new Response(null, { status: 200 });
+                }
+                return jsonResponse({
+                    picture_xl: 'https://cdn.example/xl-1000.jpg',
+                    picture_big: 'https://cdn.example/big-500.jpg',
+                    picture_medium: 'https://cdn.example/medium-250.jpg',
+                });
+            });
+
+            const { getDeezerArtistImage } =
+                await import('../../../src/services/musicApi/deezerClient.js');
+
+            assert.equal(
+                await getDeezerArtistImage(['https://www.deezer.com/artist/860']),
+                'https://cdn.example/medium-250.jpg',
+            );
+        });
+
+        it('rejects a silhouette the CDN serves with 200 instead of redirecting', async () => {
+            // The reported regression. Deezer started answering the placeholder at the
+            // requested URL with HTTP 200 and `x-md5` equal to MD5(""), so the status
+            // looked fine and the Location check had nothing to inspect. The grey
+            // person was cached as the artist's portrait and shown in the app.
+            installFetch((url) => {
+                if (url.includes('cdn.example')) {
+                    return new Response(null, {
+                        status: 200,
+                        headers: { 'x-md5': 'd41d8cd98f00b204e9800998ecf8427e' },
+                    });
+                }
+                return jsonResponse({
+                    picture_medium: 'https://cdn.example/medium-250.jpg',
+                    picture_small: 'https://cdn.example/small-56.jpg',
+                });
+            });
+
+            const { getDeezerArtistImage } =
+                await import('../../../src/services/musicApi/deezerClient.js');
+
+            assert.equal(await getDeezerArtistImage(['https://www.deezer.com/artist/860']), null);
+        });
+
+        it('accepts a 200 that carries a real image md5', async () => {
+            installFetch((url) => {
+                if (url.includes('cdn.example')) {
+                    return new Response(null, {
+                        status: 200,
+                        headers: { 'x-md5': '5830daf3db086d1e43f5d882e735d25f' },
+                    });
+                }
+                return jsonResponse({ picture_medium: 'https://cdn.example/medium-250.jpg' });
+            });
+
+            const { getDeezerArtistImage } =
+                await import('../../../src/services/musicApi/deezerClient.js');
+
+            assert.equal(
+                await getDeezerArtistImage(['https://www.deezer.com/artist/860']),
+                'https://cdn.example/medium-250.jpg',
+            );
+        });
+
         it('accepts an image that redirects somewhere other than the placeholder', async () => {
             installFetch((url) => {
                 if (url.includes('cdn.example')) {
