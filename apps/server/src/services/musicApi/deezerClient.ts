@@ -283,13 +283,31 @@ export const isDeezerPlaceholderAssetUrl = (url: string): boolean =>
 type DeezerImageProbe = 'ok' | 'placeholder' | 'missing' | 'unknown';
 
 /**
+ * The MD5 the Deezer CDN reports for its silhouette.
+ *
+ * `x-md5` is the hash of the *served* bytes, so it stays meaningful when the CDN
+ * answers the placeholder directly instead of redirecting — which is exactly what
+ * defeats the Location check below.
+ */
+const DEEZER_PLACEHOLDER_CONTENT_MD5 = 'd41d8cd98f00b204e9800998ecf8427e';
+
+/**
  * Confirms a Deezer artwork url really serves a photo.
  *
- * Deezer also hands out plausible-looking hashes for artists with no artwork:
- * those answer 302 with a Location pointing at the placeholder asset. The hash
- * check above cannot see that, and Dapr's endpoint invocation follows redirects
- * and drops Location, so this probe goes to the CDN directly. It is a HEAD, so
- * no image bytes are transferred.
+ * Deezer hands out plausible-looking hashes for artists with no artwork. Such a URL
+ * can answer in either of two ways, and both have to be caught:
+ *
+ * 1. `302` with a Location pointing at the placeholder asset. Dapr's endpoint
+ *    invocation follows redirects and drops Location, so the probe goes to the CDN
+ *    directly and passes `redirect: 'manual'` to keep that answer visible.
+ * 2. `200` serving the silhouette bytes at the request's own URL. This is why the
+ *    placeholder kept coming back: the status says "here is your image" and the
+ *    Location check sees nothing to inspect, so the album cover and artist rows
+ *    accepted Deezer's grey person as real artwork. `x-md5` is the hash of the
+ *    bytes actually served, and the CDN sets it to the MD5 of the empty string for
+ *    the silhouette it generates itself.
+ *
+ * It is a HEAD, so no image bytes are transferred.
  */
 const probeDeezerImage = async (url: string, signal?: AbortSignal): Promise<DeezerImageProbe> => {
     const limiter = getRateLimiter('deezerimages');
@@ -299,7 +317,9 @@ const probeDeezerImage = async (url: string, signal?: AbortSignal): Promise<Deez
         const response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal });
 
         if (response.status === 200) {
-            return 'ok';
+            return response.headers.get('x-md5') === DEEZER_PLACEHOLDER_CONTENT_MD5
+                ? 'placeholder'
+                : 'ok';
         }
 
         if (response.status >= 300 && response.status < 400) {
@@ -374,11 +394,12 @@ const readPictureField = async (
             return url;
         }
 
-        if (probe === 'placeholder') {
-            // Every size resolves to the same underlying asset, so the other
-            // picture fields will redirect to the placeholder too.
-            return null;
-        }
+        // Deezer does not answer consistently across render sizes: a real portrait
+        // can redirect to the silhouette at one size (500, 120 and 56 redirect for
+        // an artist whose 1000 and 250 serve the photo), so stopping at the first
+        // placeholder records "no artwork" for artists that demonstrably have it.
+        // Keep walking the remaining sizes and only settle on null when none of
+        // them is usable.
     }
 
     return null;

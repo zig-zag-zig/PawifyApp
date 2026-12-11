@@ -17,7 +17,10 @@ import {
 } from '../musicApi/entityImageFreshness.js';
 import { resolveArtistImage } from '../musicApi/artistImageSources.js';
 import { fetchReleaseCover, fetchReleaseGroupCover } from '../coverArt/coverArtLookup.js';
-import { getArtistImageProviderLinksFromMirror } from '../../infrastructure/musicDb/musicDbRepositories.js';
+import {
+    getArtistImageProviderLinksFromMirror,
+    getReleaseIdsForGroupsFromMirror,
+} from '../../infrastructure/musicDb/musicDbRepositories.js';
 import {
     buildDurableLyricsLookupIdentity,
     isUsableLyricsState,
@@ -246,7 +249,21 @@ export const partitionReleaseGroupReleaseCovers = async (
     return { resolved, pending };
 };
 
-/** Splits artist release-group cover entries into mirrored and pending sets. */
+/**
+ * Splits artist release-group cover entries into mirrored and pending sets.
+ *
+ * A mirrored `none` row is not the whole story. The mirror records a group miss from
+ * the group endpoint pass, but artwork often lives on the pressings instead: a group
+ * whose cover endpoint answered "nothing" still shows a real cover on its release
+ * screen, because that screen resolves each release and inherits whichever one has
+ * art. Treating the group `none` as final is what left the artist and search grids on
+ * the default image while the detail screen showed the actual cover.
+ *
+ * So a confirmed miss is answered from the group's own releases before it is accepted.
+ * The recovery is read-only on purpose: a release-level Cover Art Archive URL is keyed
+ * by the release id, so writing it into the group's row would reconstruct a URL for an
+ * id that has no artwork.
+ */
 export const partitionArtistReleaseGroupCovers = async (
     _artistId: string,
     pageEntries: ReleaseGroupPageEntry[],
@@ -254,6 +271,7 @@ export const partitionArtistReleaseGroupCovers = async (
     const startedAt = Date.now();
     const resolved: Record<string, string | null> = {};
     const pending: ReleaseGroupPageEntry[] = [];
+    const missedEntries: ReleaseGroupPageEntry[] = [];
 
     const groupIds = pageEntries.map((entry) => entry.releaseGroupId);
     const mirror = readEntityImages('release_group', groupIds);
@@ -268,11 +286,55 @@ export const partitionArtistReleaseGroupCovers = async (
                     bypassMirror: true,
                 }),
         );
-        if (mirrored) {
+        if (!mirrored) {
+            pending.push(entry);
+            continue;
+        }
+        if (mirrored.value !== null) {
             resolved[entry.releaseGroupId] = mirrored.value;
             continue;
         }
-        pending.push(entry);
+        missedEntries.push(entry);
+    }
+
+    if (missedEntries.length > 0) {
+        const releaseIdsByGroup = getReleaseIdsForGroupsFromMirror(
+            missedEntries.map((entry) => entry.releaseGroupId),
+        );
+        const allReleaseIds = Array.from(releaseIdsByGroup.values()).flat();
+        const releaseMirror = readEntityImages('release', allReleaseIds);
+
+        for (const entry of missedEntries) {
+            const releaseIds = releaseIdsByGroup.get(entry.releaseGroupId) ?? [];
+            const records = releaseIds.map((releaseId) => releaseMirror.get(releaseId));
+            const inherited = records.find(
+                (record): record is EntityImageRecord =>
+                    !!record &&
+                    record.service !== 'none' &&
+                    record.service !== 'pending' &&
+                    typeof record.url === 'string' &&
+                    record.url.length > 0,
+            );
+            if (inherited) {
+                resolved[entry.releaseGroupId] = inherited.url;
+                continue;
+            }
+
+            // A pressing that has never been probed can still turn up artwork, so the
+            // group is queued rather than answered with the group row's miss.
+            const hasUnprobedRelease = releaseIds.some(
+                (releaseId) => !releaseMirror.has(releaseId),
+            );
+            const hasPendingRelease = records.some((record) => record?.service === 'pending');
+            if (hasUnprobedRelease || hasPendingRelease) {
+                pending.push(entry);
+                continue;
+            }
+
+            // Every pressing is a confirmed miss too: the tile can show the app
+            // default immediately instead of spinning for nothing.
+            resolved[entry.releaseGroupId] = null;
+        }
     }
 
     logPreResolved(
